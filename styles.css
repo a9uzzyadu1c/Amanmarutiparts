@@ -67,6 +67,10 @@
   .owner-banner h2{font-size:21px}
 }
 .brand-logo{display:block;width:174px;height:auto;max-height:46px;object-fit:contain;border-radius:4px}
+.brand{padding-inline:14px;border-radius:5px;overflow:hidden;background:#1c39e3;filter:brightness(1.12) saturate(.82)}
+.brand-logo{width:205px;max-height:52px}
+.footer-identity strong{display:block;color:#fff;font:800 16px Manrope,sans-serif;letter-spacing:.1px}
+.footer-identity p{font-size:11px;color:#bdc6ff;margin:8px 0 0}
 .btn-lime{color:#2637b4}
 .footer-row p,.footer-row small{color:#bdc6ff}
 .shop-info-strip{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding-top:17px;padding-bottom:17px}
@@ -77,5 +81,5 @@
 .shop-contact-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
 .shop-contact-link{display:grid;gap:6px;padding:13px;background:var(--card);border:1px solid var(--line);border-radius:11px}.shop-contact-link span{font-size:10px;color:var(--muted)}.shop-contact-link b{font-size:12px;color:var(--forest)}.shop-contact-link:hover{border-color:#8492f1}
 .whatsapp-link{grid-column:1/-1;display:inline-flex;justify-content:center;align-items:center;padding:12px;border-radius:9px;background:#e7f6ec;color:#176c3a;font-size:12px;font-weight:700}.whatsapp-link:hover{background:#d4efdd}
-@media(max-width:600px){.brand-logo{width:145px;max-height:39px}.shop-info-strip{grid-template-columns:1fr;gap:9px;padding-top:12px;padding-bottom:14px}.shop-info-block{padding:12px 13px}.pickup-note{padding:3px 0 0;text-align:left}.shop-contact-actions{grid-template-columns:1fr}.whatsapp-link{grid-column:auto}}
-@media(max-width:380px){.brand-logo{width:132px;max-height:34px}.shop-info-block a{font-size:12px}}
+@media(max-width:600px){.brand-logo{width:170px;max-height:43px}.brand{padding-inline:10px}.shop-info-strip{grid-template-columns:1fr;gap:9px;padding-top:12px;padding-bottom:14px}.shop-info-block{padding:12px 13px}.pickup-note{padding:3px 0 0;text-align:left}.shop-contact-actions{grid-template-columns:1fr}.whatsapp-link{grid-column:auto}}
+@media(max-width:380px){.brand-logo{width:154px;max-height:38px}.brand{padding-inline:8px}.shop-info-block a{font-size:12px}}
