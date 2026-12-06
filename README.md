@@ -1,6 +1,6 @@
 # Partsy Auto Parts
 
-An owner-managed auto-parts storefront. The public site can browse and save listings and submit questions. Only the signed-in owner can change inventory. Prices use INR.
+An owner-managed auto-parts storefront. Visitors can browse listings and send questions. Only the signed-in owner can change inventory. Prices use INR.
 
 ## Run locally
 
