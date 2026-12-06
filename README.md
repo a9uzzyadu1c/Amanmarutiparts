@@ -1,6 +1,6 @@
-# Partsy Auto Parts
+# Maruti Auto Parts
 
-An owner-managed auto-parts storefront. Visitors can browse listings and send questions. Only the signed-in owner can change inventory. Prices use INR.
+An owner-managed auto-parts storefront for Maruti Auto Parts. Visitors can browse listings and send questions. Only the signed-in owner can change inventory. Prices use INR. Orders are placed by phone or WhatsApp and collected at the shop; home delivery is unavailable.
 
 ## Run locally
 

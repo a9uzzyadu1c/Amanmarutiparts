@@ -10,7 +10,7 @@ const PORT = Number(process.env.PORT || 3000);
 const OWNER_EMAIL = (process.env.PARTSY_OWNER_EMAIL || '').trim().toLowerCase();
 const OWNER_PASSWORD = process.env.PARTSY_OWNER_PASSWORD || '';
 const production = process.env.NODE_ENV === 'production';
-const MIME = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml'};
+const MIME = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.png':'image/png'};
 const sessions = new Map();
 const limits = new Map();
 if (!OWNER_EMAIL || OWNER_PASSWORD.length < 12) {
@@ -47,9 +47,9 @@ function send(res, status, data, extra={}) {
   res.writeHead(status, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()',...(production?{'Strict-Transport-Security':'max-age=31536000; includeSubDomains'}:{}),...extra});
   res.end(JSON.stringify(data));
 }
-function cookieOptions(token) { return `partsy_session=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${production?'; Secure':''}`; }
+function cookieOptions(token) { return `maruti_session=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${production?'; Secure':''}`; }
 function getSession(req) {
-  const value = (req.headers.cookie || '').split(';').map(s=>s.trim()).find(s=>s.startsWith('partsy_session='))?.slice(15);
+  const value = (req.headers.cookie || '').split(';').map(s=>s.trim()).find(s=>s.startsWith('maruti_session='))?.slice(15);
   const session = value && sessions.get(value);
   if (!session || session.expires < Date.now()) { if(value) sessions.delete(value); return null; }
   return {token:value, ...session};
@@ -128,10 +128,10 @@ async function route(req,res) {
     const inquiries=readJson('inquiries.json',[]);inquiries.unshift({id:crypto.randomUUID(),name,email,vehicle,message,productId:part?.id||'',productName:part?.name||'',createdAt:new Date().toISOString(),status:'New'});writeJson('inquiries.json',inquiries.slice(0,2000));return send(res,201,{ok:true,message:'Your question has been sent to the shop.'});
   }
   if(req.method==='POST'&&pathname==='/api/logout'){
-    const s=getSession(req);if(!s||!sameOrigin(req)||req.headers['x-csrf-token']!==s.csrf)return send(res,403,{error:'Security token is missing or expired.'});sessions.delete(s.token);return send(res,200,{ok:true},{'Set-Cookie':'partsy_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'+(production?'; Secure':'')});
+    const s=getSession(req);if(!s||!sameOrigin(req)||req.headers['x-csrf-token']!==s.csrf)return send(res,403,{error:'Security token is missing or expired.'});sessions.delete(s.token);return send(res,200,{ok:true},{'Set-Cookie':'maruti_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'+(production?'; Secure':'')});
   }
   if(req.method==='GET'){
-    const allowed=new Set(['/','/index.html','/parts.html','/about.html','/contact.html','/admin.html','/styles.css','/app.js','/admin.js']);
+    const allowed=new Set(['/','/index.html','/parts.html','/about.html','/contact.html','/admin.html','/styles.css','/app.js','/admin.js','/maruti-auto-parts-logo.png']);
     if(!allowed.has(pathname))return send(res,404,{error:'Page not found.'});
     const file=pathname==='/'?'index.html':pathname, target=path.join(ROOT,file);
     if(!fs.existsSync(target))return send(res,404,{error:'File not found.'});
@@ -141,4 +141,4 @@ async function route(req,res) {
   return send(res,405,{error:'Method not allowed.'});
 }
 const server=http.createServer((req,res)=>{Promise.resolve(route(req,res)).catch(error=>{console.error(error);if(!res.headersSent)send(res,500,{error:'Something went wrong. Please try again.'});else res.destroy();});});
-server.listen(PORT,'0.0.0.0',()=>console.log(`Partsy listening on port ${PORT}`));
+server.listen(PORT,'0.0.0.0',()=>console.log(`Maruti Auto Parts listening on port ${PORT}`));
