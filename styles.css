@@ -94,3 +94,7 @@
   .contact-page{padding-top:30px;padding-bottom:38px;gap:18px}
   .admin-page{padding-top:25px;padding-bottom:48px}
 }
+.floating-call{position:fixed;right:20px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:40;display:inline-flex;align-items:center;gap:9px;padding:13px 17px;border:1px solid #ffffff60;border-radius:999px;background:var(--forest);color:#fff;box-shadow:0 8px 24px #0e1b6580;font-size:13px;font-weight:700;text-decoration:none;transition:transform .16s,box-shadow .16s}
+.floating-call:hover{transform:translateY(-2px);box-shadow:0 11px 28px #0e1b6580}.floating-call span:first-child{font-size:17px;line-height:1}
+@media(max-width:600px){.hero-copy{padding-bottom:18px}.hero + .section{padding-top:16px}.section-heading{margin-bottom:12px}.floating-call{right:14px;bottom:calc(14px + env(safe-area-inset-bottom));padding:12px 15px;font-size:12px}}
+@media(max-width:380px){.hero-copy{padding-bottom:16px}.hero + .section{padding-top:14px}.floating-call{right:11px;padding:11px 13px}}
