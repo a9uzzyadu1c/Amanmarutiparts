@@ -3,6 +3,10 @@
   let products=[],selected=params.get('category')||'All',searchText=(params.get('q')||'').trim().toLowerCase();
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   document.querySelectorAll('[data-year]').forEach(n=>n.textContent=new Date().getFullYear());
+  const themeKey='partsy-theme-v1';
+  function setTheme(value){document.documentElement.dataset.theme=value;try{localStorage.setItem(themeKey,value)}catch{}document.querySelectorAll('.theme-toggle').forEach(button=>{button.textContent=value==='dark'?'☀':'☾';button.setAttribute('aria-label',value==='dark'?'Switch to bright theme':'Switch to dark theme');button.title=value==='dark'?'Switch to bright theme':'Switch to dark theme'})}
+  let savedTheme='bright';try{savedTheme=localStorage.getItem(themeKey)||'bright'}catch{}setTheme(savedTheme);
+  document.querySelectorAll('.theme-toggle').forEach(button=>button.addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'bright':'dark')));
   document.querySelectorAll('.menu-toggle').forEach(button=>{
     const menu=document.getElementById(button.getAttribute('aria-controls'));
     const close=()=>{menu?.classList.remove('is-open');button.setAttribute('aria-expanded','false');button.setAttribute('aria-label','Open navigation menu');button.classList.remove('is-open')};
