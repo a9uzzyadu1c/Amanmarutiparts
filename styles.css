@@ -83,3 +83,14 @@
 .whatsapp-link{grid-column:1/-1;display:inline-flex;justify-content:center;align-items:center;padding:12px;border-radius:9px;background:#e7f6ec;color:#176c3a;font-size:12px;font-weight:700}.whatsapp-link:hover{background:#d4efdd}
 @media(max-width:600px){.brand-logo{width:170px;max-height:43px}.brand{padding-inline:10px}.shop-info-strip{grid-template-columns:1fr;gap:9px;padding-top:12px;padding-bottom:14px}.shop-info-block{padding:12px 13px}.pickup-note{padding:3px 0 0;text-align:left}.shop-contact-actions{grid-template-columns:1fr}.whatsapp-link{grid-column:auto}}
 @media(max-width:380px){.brand-logo{width:154px;max-height:38px}.brand{padding-inline:8px}.shop-info-block a{font-size:12px}}
+@media(max-width:600px){
+  .hero-copy{padding-top:27px;padding-bottom:29px}
+  .section{padding:28px 0}
+  .section-heading{margin-bottom:14px}
+  .owner-banner{margin-bottom:20px}
+  .shop-info-strip{padding-top:8px;padding-bottom:10px;gap:8px}
+  .catalog-page{padding-top:27px;padding-bottom:42px}
+  .info-page{padding-top:35px;padding-bottom:58px}
+  .contact-page{padding-top:30px;padding-bottom:38px;gap:18px}
+  .admin-page{padding-top:25px;padding-bottom:48px}
+}
