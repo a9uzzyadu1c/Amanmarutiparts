@@ -1,0 +1,8 @@
+{
+  "name": "partsy-auto-parts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Owner-managed automotive parts shop",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=20" }
+}

@@ -1,0 +1,144 @@
+'use strict';
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const ROOT = __dirname;
+const DATA = path.join(ROOT, 'data');
+const PORT = Number(process.env.PORT || 3000);
+const OWNER_EMAIL = (process.env.PARTSY_OWNER_EMAIL || '').trim().toLowerCase();
+const OWNER_PASSWORD = process.env.PARTSY_OWNER_PASSWORD || '';
+const production = process.env.NODE_ENV === 'production';
+const MIME = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml'};
+const sessions = new Map();
+const limits = new Map();
+if (!OWNER_EMAIL || OWNER_PASSWORD.length < 12) {
+  console.error('Set PARTSY_OWNER_EMAIL and PARTSY_OWNER_PASSWORD (at least 12 characters) before starting. No default owner login is created.');
+  process.exit(1);
+}
+fs.mkdirSync(DATA, {recursive:true});
+const passwordSalt = crypto.randomBytes(16);
+const passwordHash = crypto.scryptSync(OWNER_PASSWORD, passwordSalt, 64);
+delete process.env.PARTSY_OWNER_PASSWORD;
+
+const seed = [
+  {id:'wheel-17',name:'OEM Alloy Wheel, 17 inch',category:'Wheels',price:12500,fit:'Fits select Hyundai Creta models',condition:'Like new',stock:2,icon:'🛞',color:'#eef1e9',featured:true},
+  {id:'civic-light',name:'LED Headlight Assembly',category:'Lighting',price:4800,fit:'Fits select Honda City models',condition:'Tested',stock:1,icon:'💡',color:'#edf1f4',featured:true},
+  {id:'intake-kit',name:'Performance Air Intake Kit',category:'Engine',price:7500,fit:'Fits select Hyundai and Kia models',condition:'Great condition',stock:1,icon:'🔩',color:'#f4eee7',featured:true},
+  {id:'shift-knob',name:'Leather Shift Knob',category:'Interior',price:1800,fit:'Universal · 5 speed',condition:'New',stock:4,icon:'🕹️',color:'#f3eef2',featured:true},
+  {id:'brake-caliper',name:'Front Brake Caliper Set',category:'Brakes',price:6200,fit:'Fits select Tata Nexon models',condition:'Tested',stock:1,icon:'🔧',color:'#f3eee8'},
+  {id:'turbo',name:'Turbocharger Assembly',category:'Engine',price:28500,fit:'Fits select Volkswagen Polo / Skoda Rapid models',condition:'Good condition',stock:1,icon:'🌀',color:'#edf2ec'},
+  {id:'floor-mats',name:'All Weather Floor Mats',category:'Interior',price:2400,fit:'Fits 2020–24 Hyundai Creta',condition:'Like new',stock:2,icon:'🧰',color:'#f2f1e9'},
+  {id:'roof-bars',name:'Roof Rack Cross Bars',category:'Accessories',price:5900,fit:'Universal · 48 inch',condition:'Ready to go',stock:1,icon:'🚙',color:'#eaf0ed'}
+];
+function readJson(name, fallback) {
+  const file = path.join(DATA, name);
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (e) { if (e.code !== 'ENOENT') throw e; writeJson(name, fallback); return fallback; }
+}
+function writeJson(name, value) {
+  const target = path.join(DATA, name);
+  const temporary = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(value, null, 2), {mode:0o600});
+  fs.renameSync(temporary, target);
+}
+function send(res, status, data, extra={}) {
+  res.writeHead(status, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()',...(production?{'Strict-Transport-Security':'max-age=31536000; includeSubDomains'}:{}),...extra});
+  res.end(JSON.stringify(data));
+}
+function cookieOptions(token) { return `partsy_session=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${production?'; Secure':''}`; }
+function getSession(req) {
+  const value = (req.headers.cookie || '').split(';').map(s=>s.trim()).find(s=>s.startsWith('partsy_session='))?.slice(15);
+  const session = value && sessions.get(value);
+  if (!session || session.expires < Date.now()) { if(value) sessions.delete(value); return null; }
+  return {token:value, ...session};
+}
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  return Boolean(origin && new URL(origin).host === req.headers.host);
+}
+function limited(req, res, key, max, windowMs) {
+  const now = Date.now(), ip = req.socket.remoteAddress || 'unknown';
+  const slot = `${key}:${ip}`, item = limits.get(slot) || {start:now,count:0};
+  if (now-item.start > windowMs) { item.start=now; item.count=0; }
+  item.count++; limits.set(slot,item);
+  if (limits.size > 5000) for (const [k,v] of limits) if (now-v.start > windowMs) limits.delete(k);
+  if (item.count <= max) return false;
+  send(res,429,{error:'Too many requests. Please wait and try again.'},{'Retry-After':String(Math.ceil((windowMs-(now-item.start))/1000))}); return true;
+}
+function body(req, res) {
+  return new Promise(resolve => {
+    let raw='';
+    req.on('data',chunk=>{raw+=chunk;if(raw.length>65536){send(res,413,{error:'Request is too large.'});req.destroy();}});
+    req.on('end',()=>{try{resolve(JSON.parse(raw||'{}'));}catch{send(res,400,{error:'Invalid JSON.'});resolve(null);}});
+  });
+}
+const clean = (v,n=180) => typeof v === 'string' ? v.trim().slice(0,n) : '';
+const validCategories = new Set(['Engine','Wheels','Lighting','Interior','Brakes','Accessories']);
+function validateProduct(input) {
+  const item={id:clean(input.id,50),name:clean(input.name,100),category:clean(input.category,30),price:Number(input.price),fit:clean(input.fit,180),condition:clean(input.condition,60),stock:Number(input.stock),icon:clean(input.icon,8)||'⚙️',color:/^#[0-9a-f]{6}$/i.test(input.color||'')?input.color:'#eef1e9',featured:Boolean(input.featured)};
+  if (!/^[a-z0-9-]{2,50}$/.test(item.id)||!item.name||!validCategories.has(item.category)||!Number.isInteger(item.price)||item.price<1||item.price>10000000||!item.fit||!item.condition||!Number.isInteger(item.stock)||item.stock<0||item.stock>10000) return null;
+  return item;
+}
+async function route(req,res) {
+  const url=new URL(req.url,`http://${req.headers.host||'localhost'}`), pathname=url.pathname;
+  if (req.method==='GET'&&pathname==='/api/products') return send(res,200,readJson('products.json',seed));
+  if (req.method==='GET'&&pathname==='/api/session') {const s=getSession(req);return send(res,200,{authenticated:Boolean(s),csrf:s?.csrf||null});}
+  if (req.method==='POST'&&pathname==='/api/login') {
+    if(!sameOrigin(req)) return send(res,403,{error:'Request origin could not be verified.'});
+    if(limited(req,res,'login',8,15*60*1000))return;
+    const input=await body(req,res); if(!input)return;
+    const email=clean(input.email,254).toLowerCase(), supplied=Buffer.from(clean(input.password,200));
+    const candidate=crypto.scryptSync(supplied,passwordSalt,64);
+    const valid=crypto.timingSafeEqual(candidate,passwordHash)&&email===OWNER_EMAIL;
+    supplied.fill(0);candidate.fill(0);
+    if(!valid){await new Promise(r=>setTimeout(r,250));return send(res,401,{error:'Email or password is incorrect.'});}
+    const token=crypto.randomBytes(32).toString('base64url'), csrf=crypto.randomBytes(24).toString('base64url');
+    sessions.set(token,{csrf,expires:Date.now()+8*60*60*1000});
+    return send(res,200,{authenticated:true,csrf},{'Set-Cookie':cookieOptions(token)});
+  }
+  if(pathname.startsWith('/api/admin/')) {
+    const session=getSession(req);
+    if(!session)return send(res,401,{error:'Owner login required.'});
+    if(req.method!=='GET'&&(!sameOrigin(req)||req.headers['x-csrf-token']!==session.csrf))return send(res,403,{error:'Security token is missing or expired.'});
+    if(req.method==='GET'&&pathname==='/api/admin/inquiries')return send(res,200,readJson('inquiries.json',[]));
+    if(req.method==='POST'&&pathname==='/api/admin/products'){
+      const input=await body(req,res);if(!input)return;const item=validateProduct(input);if(!item)return send(res,400,{error:'Check the product name, category, price, fitment, condition, and stock.'});
+      const items=readJson('products.json',seed);if(items.some(x=>x.id===item.id))return send(res,409,{error:'That product ID already exists.'});items.unshift(item);writeJson('products.json',items);return send(res,201,item);
+    }
+    const match=pathname.match(/^\/api\/admin\/products\/([a-z0-9-]+)$/);
+    if(match&&(req.method==='PUT'||req.method==='DELETE')){
+      const items=readJson('products.json',seed),at=items.findIndex(x=>x.id===match[1]);if(at<0)return send(res,404,{error:'Product not found.'});
+      if(req.method==='DELETE'){items.splice(at,1);writeJson('products.json',items);return send(res,200,{ok:true});}
+      const input=await body(req,res);if(!input)return;const item=validateProduct({...input,id:match[1]});if(!item)return send(res,400,{error:'Check the product details and stock.'});items[at]=item;writeJson('products.json',items);return send(res,200,item);
+    }
+    if(req.method==='DELETE'&&pathname==='/api/admin/inquiries'){
+      const input=await body(req,res);if(!input)return;const ids=new Set(Array.isArray(input.ids)?input.ids.map(String):[]);const rows=readJson('inquiries.json',[]).filter(x=>!ids.has(x.id));writeJson('inquiries.json',rows);return send(res,200,{ok:true});
+    }
+    return send(res,404,{error:'Admin endpoint not found.'});
+  }
+  if(req.method==='POST'&&pathname==='/api/inquiries'){
+    if(!sameOrigin(req))return send(res,403,{error:'Request origin could not be verified.'});if(limited(req,res,'inquiry',5,10*60*1000))return;
+    const input=await body(req,res);if(!input)return;
+    if(clean(input.website,200))return send(res,202,{ok:true});
+    const name=clean(input.name,100),email=clean(input.email,254),vehicle=clean(input.vehicle,120),message=clean(input.message,2000),productId=clean(input.productId,50);
+    if(name.length<2||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||message.length<8)return send(res,400,{error:'Enter your name, a valid email address, and a message of at least 8 characters.'});
+    const products=readJson('products.json',seed),part=products.find(p=>p.id===productId);
+    const inquiries=readJson('inquiries.json',[]);inquiries.unshift({id:crypto.randomUUID(),name,email,vehicle,message,productId:part?.id||'',productName:part?.name||'',createdAt:new Date().toISOString(),status:'New'});writeJson('inquiries.json',inquiries.slice(0,2000));return send(res,201,{ok:true,message:'Your question has been sent to the shop.'});
+  }
+  if(req.method==='POST'&&pathname==='/api/logout'){
+    const s=getSession(req);if(!s||!sameOrigin(req)||req.headers['x-csrf-token']!==s.csrf)return send(res,403,{error:'Security token is missing or expired.'});sessions.delete(s.token);return send(res,200,{ok:true},{'Set-Cookie':'partsy_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'+(production?'; Secure':'')});
+  }
+  if(req.method==='GET'){
+    const allowed=new Set(['/','/index.html','/parts.html','/about.html','/contact.html','/admin.html','/styles.css','/app.js','/admin.js']);
+    if(!allowed.has(pathname))return send(res,404,{error:'Page not found.'});
+    const file=pathname==='/'?'index.html':pathname, target=path.join(ROOT,file);
+    if(!fs.existsSync(target))return send(res,404,{error:'File not found.'});
+    res.writeHead(200,{'Content-Type':MIME[path.extname(target)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()',...(production?{'Strict-Transport-Security':'max-age=31536000; includeSubDomains'}:{}),'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'",'Cache-Control':path.extname(target)==='.html'?'no-cache':'public, max-age=3600'});
+    return fs.createReadStream(target).pipe(res);
+  }
+  return send(res,405,{error:'Method not allowed.'});
+}
+const server=http.createServer((req,res)=>{Promise.resolve(route(req,res)).catch(error=>{console.error(error);if(!res.headersSent)send(res,500,{error:'Something went wrong. Please try again.'});else res.destroy();});});
+server.listen(PORT,'0.0.0.0',()=>console.log(`Partsy listening on port ${PORT}`));
