@@ -202,6 +202,60 @@ async function getInquiries(env) {
   return (await loadShopData(env)).inquiries;
 }
 
+function productImageUrls(product) {
+  const images = Array.isArray(product.images) && product.images.length ? product.images : (product.image ? [product.image] : []);
+  return [...new Set(images.filter(url => typeof url === 'string'))];
+}
+
+function cloudinaryPublicId(imageUrl, cloudName) {
+  try {
+    const parsed = new URL(imageUrl);
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'res.cloudinary.com' || parsed.search || parsed.hash) return null;
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (segments[0] !== cloudName || segments[1] !== 'image' || segments[2] !== 'upload') return null;
+    const versionIndex = segments.findIndex((segment, index) => index > 2 && /^v\d+$/.test(segment));
+    if (versionIndex < 0 || versionIndex === segments.length - 1) return null;
+    const publicIdParts = segments.slice(versionIndex + 1);
+    const last = publicIdParts[publicIdParts.length - 1];
+    publicIdParts[publicIdParts.length - 1] = last.replace(/\.[a-zA-Z0-9]+$/, '');
+    return publicIdParts.every(Boolean) ? publicIdParts.join('/') : null;
+  } catch { return null; }
+}
+
+async function destroyCloudinaryImage(publicId, env) {
+  const params = {invalidate:true,public_id:publicId,timestamp:Math.floor(Date.now()/1000)};
+  const canonical = Object.keys(params).sort().map(key => `${key}=${params[key]}`).join('&') + env.CLOUDINARY_API_SECRET;
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-1', encoder.encode(canonical)));
+  const signature = [...digest].map(value => value.toString(16).padStart(2, '0')).join('');
+  const form = new FormData();
+  for (const [key,value] of Object.entries(params)) form.append(key, String(value));
+  form.append('api_key', env.CLOUDINARY_API_KEY);
+  form.append('signature', signature);
+  const response = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(env.CLOUDINARY_CLOUD_NAME)}/image/destroy`, {method:'POST',body:form,signal:AbortSignal.timeout(30000)});
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || (result.result && !['ok','not found'].includes(result.result))) throw new Error(result.error?.message || `Cloudinary image deletion failed (${response.status}).`);
+}
+
+async function deleteUnusedCloudinaryImages(candidates, env) {
+  if (!candidates.length) return [];
+  let current;
+  try { current = await loadShopData(env); }
+  catch (error) {
+    console.error('Could not verify Cloudinary photo references before cleanup:', error);
+    return [...new Set(candidates)];
+  }
+  const referenced = new Set(current.products.flatMap(productImageUrls).map(url => cloudinaryPublicId(url, env.CLOUDINARY_CLOUD_NAME)).filter(Boolean));
+  const failures = [];
+  for (const imageUrl of new Set(candidates)) {
+    const publicId = cloudinaryPublicId(imageUrl, env.CLOUDINARY_CLOUD_NAME);
+    if (!publicId) { failures.push(imageUrl); continue; }
+    if (referenced.has(publicId)) continue;
+    try { await destroyCloudinaryImage(publicId, env); }
+    catch (error) { console.error('Could not remove unused Cloudinary part photo:', error); failures.push(imageUrl); }
+  }
+  return failures;
+}
+
 function durableWriteRequired(env) {
   if (!cloudStorageEnabled(env)) {
     const error = new Error('Cloudinary storage is not configured. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in Cloudflare before changing stock.');
@@ -212,26 +266,37 @@ function durableWriteRequired(env) {
 
 async function saveProduct(item, env, isNew = false) {
   durableWriteRequired(env);
+  let obsoleteImages = [];
+  const newImages = new Set(productImageUrls(item));
   const result = await updateShopData(env, data => {
     const at = data.products.findIndex(product => product.id === item.id);
     if (isNew && at >= 0) return NO_CHANGE;
     if (isNew) data.products.unshift(item);
-    else if (at >= 0) data.products[at] = item;
+    else if (at >= 0) {
+      obsoleteImages = productImageUrls(data.products[at]).filter(url => !newImages.has(url));
+      data.products[at] = item;
+    }
     else return NO_CHANGE;
     return {conflict:false,missing:false};
   });
-  return result === NO_CHANGE ? (isNew ? {conflict:true} : {missing:true}) : result;
+  if (result === NO_CHANGE) return isNew ? {conflict:true} : {missing:true};
+  const cleanupFailures = await deleteUnusedCloudinaryImages(obsoleteImages, env);
+  return {...result,cleanupWarning:cleanupFailures.length ? `${cleanupFailures.length} unused photo(s) could not be removed from Cloudinary.` : ''};
 }
 
 async function removeProduct(id, env) {
   durableWriteRequired(env);
+  let oldImages = [];
   const result = await updateShopData(env, data => {
     const at = data.products.findIndex(product => product.id === id);
     if (at < 0) return NO_CHANGE;
+    oldImages = productImageUrls(data.products[at]);
     data.products.splice(at, 1);
     return true;
   });
-  return result !== NO_CHANGE;
+  if (result === NO_CHANGE) return {removed:false,cleanupWarning:''};
+  const cleanupFailures = await deleteUnusedCloudinaryImages(oldImages, env);
+  return {removed:true,cleanupWarning:cleanupFailures.length ? `${cleanupFailures.length} unused photo(s) could not be removed from Cloudinary.` : ''};
 }
 
 async function addInquiry(record, env) {
@@ -326,6 +391,13 @@ async function api(request, env) {
       if (!env.CLOUDINARY_CLOUD_NAME || !env.CLOUDINARY_API_KEY || !env.CLOUDINARY_API_SECRET) return json({ error: 'Cloudinary is not configured. Add its credentials as Cloudflare secrets.' }, 503);
       return json(await cloudinarySignature(env));
     }
+    if (request.method === 'POST' && pathname === '/api/admin/cloudinary-delete-unused') {
+      const input = await requestBody(request);
+      if (input.error) return json({ error: input.error }, 400);
+      if (typeof input.image !== 'string' || !cloudinaryPublicId(input.image, env.CLOUDINARY_CLOUD_NAME)) return json({ error: 'That Cloudinary photo URL is not valid.' }, 400);
+      const failures = await deleteUnusedCloudinaryImages([input.image], env);
+      return json({ ok: true,cleanupWarning:failures.length ? 'Photo is no longer in this form, but Cloudinary could not delete it. Try again after saving.' : '' });
+    }
     if (request.method === 'POST' && pathname === '/api/admin/products') {
       const input = await requestBody(request);
       if (input.error) return json({ error: input.error }, 400);
@@ -343,11 +415,12 @@ async function api(request, env) {
       if (!item) return json({ error: 'Check the product details and stock.' }, 400);
       const result = await saveProduct(item, env, false);
       if (result.missing) return json({ error: 'Product not found.' }, 404);
-      return json(item);
+      return json({...item,cleanupWarning:result.cleanupWarning});
     }
     if (match && request.method === 'DELETE') {
-      if (!await removeProduct(match[1], env)) return json({ error: 'Product not found.' }, 404);
-      return json({ ok: true });
+      const result = await removeProduct(match[1], env);
+      if (!result.removed) return json({ error: 'Product not found.' }, 404);
+      return json({ ok: true,cleanupWarning:result.cleanupWarning });
     }
     if (request.method === 'DELETE' && pathname === '/api/admin/inquiries') {
       const input = await requestBody(request);
