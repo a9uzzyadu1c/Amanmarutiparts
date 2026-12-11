@@ -1,0 +1,6 @@
+ADMIN_EMAIL=owner@example.com
+ADMIN_PASSWORD=replace-with-a-unique-password-at-least-12-characters
+SESSION_SECRET=replace-with-a-random-secret-at-least-32-characters
+CLOUDINARY_CLOUD_NAME=your-cloud-name
+CLOUDINARY_API_KEY=your-api-key
+CLOUDINARY_API_SECRET=your-api-secret
