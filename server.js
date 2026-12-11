@@ -10,6 +10,8 @@ const PORT = Number(process.env.PORT || 3000);
 const OWNER_EMAIL = (process.env.PARTSY_OWNER_EMAIL || '').trim().toLowerCase();
 const OWNER_PASSWORD = process.env.PARTSY_OWNER_PASSWORD || '';
 const production = process.env.NODE_ENV === 'production';
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_JSON_BYTES = 3 * 1024 * 1024;
 const MIME = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.png':'image/png'};
 const sessions = new Map();
 const limits = new Map();
@@ -69,15 +71,26 @@ function limited(req, res, key, max, windowMs) {
 }
 function body(req, res) {
   return new Promise(resolve => {
-    let raw='';
-    req.on('data',chunk=>{raw+=chunk;if(raw.length>65536){send(res,413,{error:'Request is too large.'});req.destroy();}});
-    req.on('end',()=>{try{resolve(JSON.parse(raw||'{}'));}catch{send(res,400,{error:'Invalid JSON.'});resolve(null);}});
+    const chunks=[];let size=0,tooLarge=false;
+    req.on('data',chunk=>{size+=chunk.length;if(size>MAX_JSON_BYTES){tooLarge=true;return;}chunks.push(chunk);});
+    req.on('end',()=>{if(tooLarge){send(res,413,{error:'Request is too large. Product photos must be 2 MB or smaller.'});return resolve(null);}try{resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}'));}catch{send(res,400,{error:'Invalid JSON.'});resolve(null);}});
   });
 }
 const clean = (v,n=180) => typeof v === 'string' ? v.trim().slice(0,n) : '';
 const validCategories = new Set(['Engine','Wheels','Lighting','Interior','Brakes','Accessories']);
 function validateProduct(input) {
-  const item={id:clean(input.id,50),name:clean(input.name,100),category:clean(input.category,30),price:Number(input.price),fit:clean(input.fit,180),condition:clean(input.condition,60),stock:Number(input.stock),icon:clean(input.icon,8)||'⚙️',color:/^#[0-9a-f]{6}$/i.test(input.color||'')?input.color:'#eef1e9',featured:Boolean(input.featured)};
+  const image=typeof input.image==='string'?input.image:'';
+  let safeImage='';
+  if(image){
+    const match=image.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/);
+    if(!match||image.length>Math.ceil(MAX_IMAGE_BYTES*4/3)+100)return null;
+    const bytes=Buffer.from(match[2],'base64');
+    if(bytes.length>MAX_IMAGE_BYTES)return null;
+    const validMagic=match[1]==='image/png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):match[1]==='image/jpeg'?bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff:bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP';
+    if(!validMagic)return null;
+    safeImage=image;
+  }
+  const item={id:clean(input.id,50),name:clean(input.name,100),category:clean(input.category,30),price:Number(input.price),fit:clean(input.fit,180),condition:clean(input.condition,60),stock:Number(input.stock),icon:clean(input.icon,8)||'⚙️',color:/^#[0-9a-f]{6}$/i.test(input.color||'')?input.color:'#eef1e9',image:safeImage,featured:Boolean(input.featured)};
   if (!/^[a-z0-9-]{2,50}$/.test(item.id)||!item.name||!validCategories.has(item.category)||!Number.isInteger(item.price)||item.price<1||item.price>10000000||!item.fit||!item.condition||!Number.isInteger(item.stock)||item.stock<0||item.stock>10000) return null;
   return item;
 }
