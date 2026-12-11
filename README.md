@@ -34,7 +34,7 @@ The starter inventory is sample content in INR. Edit or remove it from the owner
 
 ## Files
 
-- `index.html`, `parts.html`, `about.html`, `contact.html`: public pages
+- `index.html`, `parts.html`, `product.html`, `about.html`, `contact.html`: public pages
 - `admin.html`: owner inventory and inquiry portal
 - `styles.css`, `app.js`, `admin.js`: front-end styling and behavior
 - `server.js`: Node server, authentication, API, validation, and storage

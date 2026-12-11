@@ -153,7 +153,7 @@ async function route(req,res) {
     const s=getSession(req);if(!s||!sameOrigin(req)||req.headers['x-csrf-token']!==s.csrf)return send(res,403,{error:'Security token is missing or expired.'});sessions.delete(s.token);return send(res,200,{ok:true},{'Set-Cookie':'maruti_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'+(production?'; Secure':'')});
   }
   if(req.method==='GET'){
-    const allowed=new Set(['/','/index.html','/parts.html','/about.html','/contact.html','/admin.html','/styles.css','/app.js','/admin.js','/maruti-auto-parts-logo.png']);
+    const allowed=new Set(['/','/index.html','/parts.html','/about.html','/contact.html','/product.html','/admin.html','/styles.css','/app.js','/admin.js','/maruti-auto-parts-logo.png']);
     if(!allowed.has(pathname))return send(res,404,{error:'Page not found.'});
     const file=pathname==='/'?'index.html':pathname, target=path.join(ROOT,file);
     if(!fs.existsSync(target))return send(res,404,{error:'File not found.'});
