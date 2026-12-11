@@ -7,22 +7,26 @@ const crypto = require('node:crypto');
 const ROOT = __dirname;
 const DATA = path.join(ROOT, 'data');
 const PORT = Number(process.env.PORT || 3000);
-const OWNER_EMAIL = (process.env.PARTSY_OWNER_EMAIL || '').trim().toLowerCase();
-const OWNER_PASSWORD = process.env.PARTSY_OWNER_PASSWORD || '';
+const OWNER_EMAIL = (process.env.Admin_EMAIL || process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+const OWNER_PASSWORD = process.env.Admin_PASSWORD || process.env.ADMIN_PASSWORD || '';
+const CLOUDINARY_CLOUD_NAME = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+const CLOUDINARY_API_KEY = (process.env.CLOUDINARY_API_KEY || '').trim();
+const CLOUDINARY_API_SECRET = process.env.CLOUDINARY_API_SECRET || '';
+const CLOUDINARY_FOLDER = 'maruti-auto-parts/parts';
 const production = process.env.NODE_ENV === 'production';
-const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_JSON_BYTES = 3 * 1024 * 1024;
 const MIME = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.png':'image/png'};
 const sessions = new Map();
 const limits = new Map();
 if (!OWNER_EMAIL || OWNER_PASSWORD.length < 12) {
-  console.error('Set PARTSY_OWNER_EMAIL and PARTSY_OWNER_PASSWORD (at least 12 characters) before starting. No default owner login is created.');
+  console.error('Set Admin_EMAIL and Admin_PASSWORD (at least 12 characters) before starting. No default owner login is created.');
   process.exit(1);
 }
 fs.mkdirSync(DATA, {recursive:true});
 const passwordSalt = crypto.randomBytes(16);
 const passwordHash = crypto.scryptSync(OWNER_PASSWORD, passwordSalt, 64);
-delete process.env.PARTSY_OWNER_PASSWORD;
+delete process.env.Admin_PASSWORD;
+delete process.env.ADMIN_PASSWORD;
 
 const seed = [
   {id:'wheel-17',name:'OEM Alloy Wheel, 17 inch',category:'Wheels',price:12500,fit:'Fits select Hyundai Creta models',condition:'Like new',stock:2,icon:'🛞',color:'#eef1e9',featured:true},
@@ -82,13 +86,11 @@ function validateProduct(input) {
   const image=typeof input.image==='string'?input.image:'';
   let safeImage='';
   if(image){
-    const match=image.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/);
-    if(!match||image.length>Math.ceil(MAX_IMAGE_BYTES*4/3)+100)return null;
-    const bytes=Buffer.from(match[2],'base64');
-    if(bytes.length>MAX_IMAGE_BYTES)return null;
-    const validMagic=match[1]==='image/png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):match[1]==='image/jpeg'?bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff:bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP';
-    if(!validMagic)return null;
-    safeImage=image;
+    try {
+      const parsed=new URL(image);
+      if(!CLOUDINARY_CLOUD_NAME||parsed.protocol!=='https:'||parsed.hostname!=='res.cloudinary.com'||parsed.username||parsed.password||parsed.search||parsed.hash||!parsed.pathname.startsWith('/'+CLOUDINARY_CLOUD_NAME+'/image/upload/'))return null;
+      safeImage=parsed.href;
+    } catch { return null; }
   }
   const item={id:clean(input.id,50),name:clean(input.name,100),category:clean(input.category,30),price:Number(input.price),fit:clean(input.fit,180),condition:clean(input.condition,60),stock:Number(input.stock),icon:clean(input.icon,8)||'⚙️',color:/^#[0-9a-f]{6}$/i.test(input.color||'')?input.color:'#eef1e9',image:safeImage,featured:Boolean(input.featured)};
   if (!/^[a-z0-9-]{2,50}$/.test(item.id)||!item.name||!validCategories.has(item.category)||!Number.isInteger(item.price)||item.price<1||item.price>10000000||!item.fit||!item.condition||!Number.isInteger(item.stock)||item.stock<0||item.stock>10000) return null;
@@ -116,6 +118,13 @@ async function route(req,res) {
     if(!session)return send(res,401,{error:'Owner login required.'});
     if(req.method!=='GET'&&(!sameOrigin(req)||req.headers['x-csrf-token']!==session.csrf))return send(res,403,{error:'Security token is missing or expired.'});
     if(req.method==='GET'&&pathname==='/api/admin/inquiries')return send(res,200,readJson('inquiries.json',[]));
+    if(req.method==='POST'&&pathname==='/api/admin/cloudinary-signature'){
+      if(limited(req,res,'cloudinary-signature',30,15*60*1000))return;
+      if(!CLOUDINARY_CLOUD_NAME||!CLOUDINARY_API_KEY||!CLOUDINARY_API_SECRET)return send(res,503,{error:'Cloudinary is not configured yet. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in Render.'});
+      const timestamp=Math.floor(Date.now()/1000),params=`folder=${CLOUDINARY_FOLDER}&timestamp=${timestamp}`;
+      const signature=crypto.createHash('sha1').update(params+CLOUDINARY_API_SECRET).digest('hex');
+      return send(res,200,{cloudName:CLOUDINARY_CLOUD_NAME,apiKey:CLOUDINARY_API_KEY,timestamp,signature,folder:CLOUDINARY_FOLDER});
+    }
     if(req.method==='POST'&&pathname==='/api/admin/products'){
       const input=await body(req,res);if(!input)return;const item=validateProduct(input);if(!item)return send(res,400,{error:'Check the product name, category, price, fitment, condition, and stock.'});
       const items=readJson('products.json',seed);if(items.some(x=>x.id===item.id))return send(res,409,{error:'That product ID already exists.'});items.unshift(item);writeJson('products.json',items);return send(res,201,item);
@@ -148,7 +157,7 @@ async function route(req,res) {
     if(!allowed.has(pathname))return send(res,404,{error:'Page not found.'});
     const file=pathname==='/'?'index.html':pathname, target=path.join(ROOT,file);
     if(!fs.existsSync(target))return send(res,404,{error:'File not found.'});
-    res.writeHead(200,{'Content-Type':MIME[path.extname(target)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()',...(production?{'Strict-Transport-Security':'max-age=31536000; includeSubDomains'}:{}),'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'",'Cache-Control':path.extname(target)==='.html'?'no-cache':'public, max-age=3600'});
+    res.writeHead(200,{'Content-Type':MIME[path.extname(target)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()',...(production?{'Strict-Transport-Security':'max-age=31536000; includeSubDomains'}:{}),'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; img-src 'self' data: https://res.cloudinary.com; connect-src 'self' https://api.cloudinary.com; form-action 'self'; frame-ancestors 'none'",'Cache-Control':path.extname(target)==='.html'?'no-cache':'public, max-age=3600'});
     return fs.createReadStream(target).pipe(res);
   }
   return send(res,405,{error:'Method not allowed.'});
