@@ -3,6 +3,7 @@
   "name": "amanmarutiparts",
   "main": "server.js",
   "compatibility_date": "2026-12-11",
+  "keep_vars": true,
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
