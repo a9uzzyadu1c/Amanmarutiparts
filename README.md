@@ -19,11 +19,11 @@ Then open `http://localhost:3000`. The app exits on startup if the owner email o
 
 ## Owner tasks
 
-Visitors can add available parts to a cart, adjust quantities up to current stock, and send a WhatsApp order request to the primary number. The message includes each part, category, fitment, quantity, line price, product link/photo, estimated total, and pickup-only note. The cart is saved in that visitor's browser; the owner confirms availability and the final price in WhatsApp. No payment is taken on the website.
+Visitors can add available parts to a cart, adjust quantities up to current stock, and send a WhatsApp order request to the primary number. The message includes each part, category, fitment, quantity, line price, product link, customer mobile number, estimated total, and pickup-only note. The cart is saved in that visitor's browser; the owner confirms availability and the final price in WhatsApp. No Cloudinary image URLs are included in the WhatsApp message, and no payment is taken on the website.
 
 Open **Owner portal** in the footer or visit `/admin.html`. Sign in with the configured owner credentials to add parts and upload up to 6 JPG, PNG, or WebP photos (2 MB each) directly to Cloudinary; add descriptions; update, remove, and feature inventory; adjust stock; and review or archive customer questions. In production, products and customer questions are kept in one encrypted JSON asset in Cloudinary. Local development without Cloudinary credentials uses `data/products.json` and `data/inquiries.json`.
 
-The starter inventory is sample content in INR. Edit or remove it from the owner portal before launch, and check each item's fitment, price, condition, and stock. Customer questions are saved on the server; the owner can reply by email from the portal.
+The starter inventory is sample content in INR. Edit or remove it from the owner portal before launch, and check each item's fitment, price, condition, and stock. Customer questions include a mobile number so the owner can call or WhatsApp back. The owner login still uses the configured email and password.
 
 ## Security and deployment notes
 

@@ -248,10 +248,10 @@ async function route(req,res) {
     if(!sameOrigin(req))return send(res,403,{error:'Request origin could not be verified.'});if(limited(req,res,'inquiry',5,10*60*1000))return;
     const input=await body(req,res);if(!input)return;
     if(clean(input.website,200))return send(res,202,{ok:true});
-    const name=clean(input.name,100),email=clean(input.email,254),vehicle=clean(input.vehicle,120),message=clean(input.message,2000),productId=clean(input.productId,50);
-    if(name.length<2||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||message.length<8)return send(res,400,{error:'Enter your name, a valid email address, and a message of at least 8 characters.'});
+    const name=clean(input.name,100),phoneDigits=clean(input.phone,30).replace(/\D/g,''),phoneLocal=phoneDigits.length===12&&phoneDigits.startsWith('91')?phoneDigits.slice(2):phoneDigits,vehicle=clean(input.vehicle,120),message=clean(input.message,2000),productId=clean(input.productId,50);
+    if(name.length<2||!/^[6-9]\d{9}$/.test(phoneLocal)||message.length<8)return send(res,400,{error:'Enter your name, a valid 10-digit Indian mobile number, and a message of at least 8 characters.'});
     const products=await getProducts(),part=products.find(p=>p.id===productId);
-    await addInquiry({id:crypto.randomUUID(),name,email,vehicle,message,productId:part?.id||'',productName:part?.name||'',createdAt:new Date().toISOString(),status:'New'});return send(res,201,{ok:true,message:'Your question has been sent to the shop.'});
+    await addInquiry({id:crypto.randomUUID(),name,phone:'+91'+phoneLocal,vehicle,message,productId:part?.id||'',productName:part?.name||'',createdAt:new Date().toISOString(),status:'New'});return send(res,201,{ok:true,message:'Your question has been sent to the shop.'});
   }
   if(req.method==='POST'&&pathname==='/api/logout'){
     const s=getSession(req);if(!s||!sameOrigin(req)||req.headers['x-csrf-token']!==s.csrf)return send(res,403,{error:'Security token is missing or expired.'});sessions.delete(s.token);return send(res,200,{ok:true},{'Set-Cookie':'maruti_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'+(production?'; Secure':'')});

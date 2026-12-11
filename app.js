@@ -7,6 +7,7 @@
   let products = [];
   let cart = [];
   let cartCustomerName = '';
+  let cartCustomerPhone = '';
   let cartVehicle = '';
   let selected = params.get('category') || 'All';
   let searchText = (params.get('q') || '').trim().toLowerCase();
@@ -44,11 +45,12 @@
   const photosFor = item => Array.isArray(item.images) && item.images.length ? item.images : (item.image ? [item.image] : []);
   try { const saved = JSON.parse(localStorage.getItem(cartKey) || '[]'); if (Array.isArray(saved)) cart = saved.filter(row => row && typeof row.id === 'string' && Number.isInteger(row.qty) && row.qty > 0); } catch {}
   const cartButton = document.createElement('button');
-  cartButton.className = 'cart-toggle'; cartButton.type = 'button'; cartButton.setAttribute('aria-label', 'Open shopping cart'); cartButton.setAttribute('aria-expanded','false'); cartButton.innerHTML = '<span aria-hidden="true">🛒</span><span>Cart</span><b data-cart-count>0</b>';
-  document.querySelector('.header-controls')?.prepend(cartButton);
+  cartButton.className = 'cart-toggle floating-cart'; cartButton.type = 'button'; cartButton.setAttribute('aria-label', 'Open shopping cart'); cartButton.setAttribute('aria-expanded','false'); cartButton.innerHTML = '<span aria-hidden="true">🛒</span><span>Cart</span><b data-cart-count>0</b>';
+  document.body.classList.toggle('has-floating-call', Boolean(document.querySelector('.floating-call')));
+  document.body.append(cartButton);
   const cartLayer = document.createElement('div');
   cartLayer.className = 'cart-layer'; cartLayer.hidden = true;
-  cartLayer.innerHTML = '<button class="cart-backdrop" type="button" data-cart-close aria-label="Close cart"></button><section class="cart-panel" role="dialog" aria-modal="true" aria-labelledby="cart-title"><header class="cart-heading"><div><p class="eyebrow dark-eyebrow">Order request</p><h2 id="cart-title">Your cart</h2></div><button class="cart-close" type="button" data-cart-close aria-label="Close cart">×</button></header><div class="cart-items" data-cart-items></div><div class="cart-empty" data-cart-empty>Your cart is empty. Add a part to begin.</div><div class="cart-checkout" data-cart-checkout hidden><label>Your name (optional)<input data-cart-name maxlength="80" placeholder="Name"></label><label>Vehicle (optional)<input data-cart-vehicle maxlength="100" placeholder="Year, make, model"></label><div class="cart-total"><span>Estimated total</span><strong data-cart-total></strong></div><p>Shop pickup only · Home delivery is unavailable. Availability and final price are confirmed by the owner.</p><button class="btn btn-dark cart-whatsapp" type="button" data-cart-send>Send cart to owner on WhatsApp&nbsp; ↗</button><small class="cart-status" data-cart-status role="status"></small></div></section>';
+  cartLayer.innerHTML = '<button class="cart-backdrop" type="button" data-cart-close aria-label="Close cart"></button><section class="cart-panel" role="dialog" aria-modal="true" aria-labelledby="cart-title"><header class="cart-heading"><div><p class="eyebrow dark-eyebrow">Order request</p><h2 id="cart-title">Your cart</h2></div><button class="cart-close" type="button" data-cart-close aria-label="Close cart">×</button></header><div class="cart-items" data-cart-items></div><div class="cart-empty" data-cart-empty>Your cart is empty. Add a part to begin.</div><div class="cart-checkout" data-cart-checkout hidden><label>Your name (optional)<input data-cart-name maxlength="80" placeholder="Name"></label><label>Mobile number<input data-cart-phone type="tel" inputmode="tel" autocomplete="tel" maxlength="16" placeholder="+91 98765 43210" required></label><label>Vehicle (optional)<input data-cart-vehicle maxlength="100" placeholder="Year, make, model"></label><div class="cart-total"><span>Estimated total</span><strong data-cart-total></strong></div><p>Shop pickup only · Home delivery is unavailable. Availability and final price are confirmed by the owner.</p><button class="btn btn-dark cart-whatsapp" type="button" data-cart-send>Send cart to owner on WhatsApp&nbsp; ↗</button><small class="cart-status" data-cart-status role="status"></small></div></section>';
   document.body.append(cartLayer);
   const persistCart = () => { try { localStorage.setItem(cartKey, JSON.stringify(cart)); } catch {} };
   function updateCartCount() {
@@ -73,6 +75,7 @@
     cartLayer.querySelector('[data-cart-checkout]').hidden = empty;
     cartLayer.querySelector('[data-cart-total]').textContent = money.format(rows.reduce((sum,row) => sum + row.product.price * row.qty, 0));
     cartLayer.querySelector('[data-cart-name]').value = cartCustomerName;
+    cartLayer.querySelector('[data-cart-phone]').value = cartCustomerPhone;
     cartLayer.querySelector('[data-cart-vehicle]').value = cartVehicle;
     cartLayer.querySelector('[data-cart-status]').textContent = '';
     const unavailable = rows.some(row => Number(row.product.stock) < row.qty || Number(row.product.stock) <= 0);
@@ -92,6 +95,7 @@
   }
   cartButton.addEventListener('click', openCart);
   cartLayer.querySelector('[data-cart-name]').addEventListener('input',event=>{cartCustomerName=event.target.value;});
+  cartLayer.querySelector('[data-cart-phone]').addEventListener('input',event=>{cartCustomerPhone=event.target.value;});
   cartLayer.querySelector('[data-cart-vehicle]').addEventListener('input',event=>{cartVehicle=event.target.value;});
   cartLayer.addEventListener('click', event => {
     if (event.target.closest('[data-cart-close]')) return closeCart();
@@ -102,9 +106,11 @@
     if (event.target.closest('[data-cart-send]')) {
       const rows=cart.map(row=>({...row,product:products.find(item=>item.id===row.id)})).filter(row=>row.product);
       if (!rows.length || rows.some(row=>Number(row.product.stock)<row.qty||Number(row.product.stock)<=0)) return;
-      const name=cartCustomerName.trim(),vehicle=cartVehicle.trim();
+      const name=cartCustomerName.trim(),vehicle=cartVehicle.trim(),phoneDigits=cartCustomerPhone.replace(/\D/g,'');
+      const phone=phoneDigits.length===12&&phoneDigits.startsWith('91')?phoneDigits.slice(2):phoneDigits;
+      if(!/^[6-9]\d{9}$/.test(phone)){cartLayer.querySelector('[data-cart-status]').textContent='Enter a valid 10-digit Indian mobile number.';cartLayer.querySelector('[data-cart-phone]').focus();return;}
       const total=rows.reduce((sum,row)=>sum+row.product.price*row.qty,0);
-      const lines=['Namaste, I would like to order these auto parts:','',...rows.map((row,index)=>`${index+1}. ${row.product.name} × ${row.qty} — ${money.format(row.product.price)} each = ${money.format(row.product.price*row.qty)}\n   Category: ${row.product.category}\n   Fitment: ${row.product.fit}\n   Details: ${new URL('product.html?id='+encodeURIComponent(row.product.id),location.href).href}${photosFor(row.product)[0]?'\n   Photo: '+photosFor(row.product)[0]:''}`),'',`Estimated total: ${money.format(total)}`,name?`Name: ${name}`:'',vehicle?`Vehicle: ${vehicle}`:'','Pickup from shop; no home delivery. Please confirm availability and final price.'].filter(Boolean);
+      const lines=['Namaste, I would like to order these auto parts:','',...rows.map((row,index)=>`${index+1}. ${row.product.name} × ${row.qty} — ${money.format(row.product.price)} each = ${money.format(row.product.price*row.qty)}\n   Category: ${row.product.category}\n   Fitment: ${row.product.fit}\n   Details: ${new URL('product.html?id='+encodeURIComponent(row.product.id),location.href).href}`),'',`Estimated total: ${money.format(total)}`,`Mobile: +91 ${phone.slice(0,5)} ${phone.slice(5)}`,name?`Name: ${name}`:'',vehicle?`Vehicle: ${vehicle}`:'','Pickup from shop; no home delivery. Please confirm availability and final price.'].filter(Boolean);
       window.open('https://wa.me/'+OWNER_WHATSAPP+'?text='+encodeURIComponent(lines.join('\n')),'_blank','noopener,noreferrer');
     }
   });
