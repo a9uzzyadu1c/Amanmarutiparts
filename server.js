@@ -13,6 +13,9 @@ const CLOUDINARY_CLOUD_NAME = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
 const CLOUDINARY_API_KEY = (process.env.CLOUDINARY_API_KEY || '').trim();
 const CLOUDINARY_API_SECRET = process.env.CLOUDINARY_API_SECRET || '';
 const CLOUDINARY_FOLDER = 'maruti-auto-parts/parts';
+const CLOUD_DATA_FOLDER = 'maruti-auto-parts/data';
+const CLOUD_DATA_PUBLIC_ID = 'shop-data.json';
+const cloudStorageEnabled = Boolean(CLOUDINARY_CLOUD_NAME && CLOUDINARY_API_KEY && CLOUDINARY_API_SECRET);
 const production = process.env.NODE_ENV === 'production';
 const MAX_JSON_BYTES = 3 * 1024 * 1024;
 const MIME = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.png':'image/png'};
@@ -48,6 +51,106 @@ function writeJson(name, value) {
   const temporary = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`;
   fs.writeFileSync(temporary, JSON.stringify(value, null, 2), {mode:0o600});
   fs.renameSync(temporary, target);
+}
+function oldFile(name) {
+  try { return JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); }
+  catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+}
+const storageKey = cloudStorageEnabled
+  ? crypto.hkdfSync('sha256', Buffer.from(CLOUDINARY_API_SECRET), Buffer.from(CLOUDINARY_CLOUD_NAME), Buffer.from('maruti-auto-parts-cloud-data-v1'), 32)
+  : null;
+let storageQueue = Promise.resolve();
+const NO_CHANGE = Symbol('no-change');
+function cloudinarySignature(params) {
+  const canonical = Object.keys(params).sort().map(key => `${key}=${params[key]}`).join('&');
+  return crypto.createHash('sha1').update(canonical + CLOUDINARY_API_SECRET).digest('hex');
+}
+function encryptShopData(data) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', storageKey, iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(data), 'utf8'), cipher.final()]);
+  return JSON.stringify({version:1,iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),data:encrypted.toString('base64')});
+}
+function decryptShopData(payload) {
+  const envelope = JSON.parse(payload);
+  if (envelope.version !== 1 || !envelope.iv || !envelope.tag || !envelope.data) throw new Error('Cloudinary shop data has an unknown format.');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', storageKey, Buffer.from(envelope.iv,'base64'));
+  decipher.setAuthTag(Buffer.from(envelope.tag,'base64'));
+  return JSON.parse(Buffer.concat([decipher.update(Buffer.from(envelope.data,'base64')),decipher.final()]).toString('utf8'));
+}
+function localShopData() {
+  return {products:oldFile('products.json') || seed, inquiries:oldFile('inquiries.json') || []};
+}
+function cloudDataUrl(cacheBust=Date.now()) {
+  return `https://res.cloudinary.com/${encodeURIComponent(CLOUDINARY_CLOUD_NAME)}/raw/upload/${CLOUD_DATA_FOLDER}/${CLOUD_DATA_PUBLIC_ID}?v=${cacheBust}`;
+}
+async function loadShopData() {
+  if (!cloudStorageEnabled) return {products:readJson('products.json',seed),inquiries:readJson('inquiries.json',[])};
+  const response=await fetch(cloudDataUrl(),{signal:AbortSignal.timeout(15000),cache:'no-store'});
+  if(response.status===404)return localShopData();
+  if(!response.ok)throw new Error(`Could not load shop data from Cloudinary (${response.status}).`);
+  const data=decryptShopData(await response.text());
+  if(!Array.isArray(data.products)||!Array.isArray(data.inquiries))throw new Error('Cloudinary shop data is incomplete.');
+  return data;
+}
+async function saveShopData(data) {
+  if(!cloudStorageEnabled){writeJson('products.json',data.products);writeJson('inquiries.json',data.inquiries);return;}
+  const params={folder:CLOUD_DATA_FOLDER,invalidate:true,overwrite:true,public_id:CLOUD_DATA_PUBLIC_ID,timestamp:Math.floor(Date.now()/1000)};
+  const form=new FormData();
+  form.append('file',new Blob([encryptShopData(data)],{type:'application/json'}),CLOUD_DATA_PUBLIC_ID);
+  for(const [key,value] of Object.entries(params))form.append(key,String(value));
+  form.append('api_key',CLOUDINARY_API_KEY);
+  form.append('signature',cloudinarySignature(params));
+  const response=await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(CLOUDINARY_CLOUD_NAME)}/raw/upload`,{method:'POST',body:form,signal:AbortSignal.timeout(30000)});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(result.error?.message||`Could not save shop data to Cloudinary (${response.status}).`);
+}
+async function updateShopData(mutator) {
+  const operation=storageQueue.then(async()=>{
+    const data=await loadShopData();
+    const result=mutator(data);
+    if(result!==NO_CHANGE)await saveShopData(data);
+    return result;
+  });
+  storageQueue=operation.catch(()=>{});
+  return operation;
+}
+function durableWriteRequired() {
+  if (production && !cloudStorageEnabled) {
+    const error = new Error('Cloudinary storage is not configured. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in Render before changing stock.');
+    error.status = 503;
+    throw error;
+  }
+}
+async function getProducts() {
+  return (await loadShopData()).products;
+}
+async function saveProduct(item, isNew=false) {
+  durableWriteRequired();
+  return updateShopData(data=>{
+    const at=data.products.findIndex(x=>x.id===item.id);
+    if(isNew&&at>=0)return NO_CHANGE;
+    if(isNew)data.products.unshift(item);else if(at>=0)data.products[at]=item;else return NO_CHANGE;
+    return {item,conflict:false,missing:false};
+  }).then(result=>result===NO_CHANGE?(isNew?{conflict:true}:{missing:true}):result);
+}
+async function removeProduct(id) {
+  durableWriteRequired();
+  return updateShopData(data=>{const at=data.products.findIndex(x=>x.id===id);if(at<0)return NO_CHANGE;data.products.splice(at,1);return true;}).then(result=>result!==NO_CHANGE);
+}
+async function getInquiries() {
+  return (await loadShopData()).inquiries;
+}
+async function addInquiry(record) {
+  durableWriteRequired();
+  await updateShopData(data=>{data.inquiries.unshift(record);data.inquiries=data.inquiries.slice(0,2000);return true;});
+}
+async function removeInquiries(ids) {
+  durableWriteRequired();
+  const safeIds=[...new Set(ids)].filter(id=>/^[0-9a-f-]{36}$/i.test(id));
+  if(!safeIds.length)return;
+  const wanted=new Set(safeIds);
+  await updateShopData(data=>{data.inquiries=data.inquiries.filter(x=>!wanted.has(x.id));return true;});
 }
 function send(res, status, data, extra={}) {
   res.writeHead(status, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()',...(production?{'Strict-Transport-Security':'max-age=31536000; includeSubDomains'}:{}),...extra});
@@ -100,7 +203,7 @@ function validateProduct(input) {
 }
 async function route(req,res) {
   const url=new URL(req.url,`http://${req.headers.host||'localhost'}`), pathname=url.pathname;
-  if (req.method==='GET'&&pathname==='/api/products') return send(res,200,readJson('products.json',seed));
+  if (req.method==='GET'&&pathname==='/api/products') return send(res,200,await getProducts());
   if (req.method==='GET'&&pathname==='/api/session') {const s=getSession(req);return send(res,200,{authenticated:Boolean(s),csrf:s?.csrf||null});}
   if (req.method==='POST'&&pathname==='/api/login') {
     if(!sameOrigin(req)) return send(res,403,{error:'Request origin could not be verified.'});
@@ -119,7 +222,7 @@ async function route(req,res) {
     const session=getSession(req);
     if(!session)return send(res,401,{error:'Owner login required.'});
     if(req.method!=='GET'&&(!sameOrigin(req)||req.headers['x-csrf-token']!==session.csrf))return send(res,403,{error:'Security token is missing or expired.'});
-    if(req.method==='GET'&&pathname==='/api/admin/inquiries')return send(res,200,readJson('inquiries.json',[]));
+    if(req.method==='GET'&&pathname==='/api/admin/inquiries')return send(res,200,await getInquiries());
     if(req.method==='POST'&&pathname==='/api/admin/cloudinary-signature'){
       if(limited(req,res,'cloudinary-signature',30,15*60*1000))return;
       if(!CLOUDINARY_CLOUD_NAME||!CLOUDINARY_API_KEY||!CLOUDINARY_API_SECRET)return send(res,503,{error:'Cloudinary is not configured yet. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in Render.'});
@@ -129,16 +232,15 @@ async function route(req,res) {
     }
     if(req.method==='POST'&&pathname==='/api/admin/products'){
       const input=await body(req,res);if(!input)return;const item=validateProduct(input);if(!item)return send(res,400,{error:'Check the product name, category, price, fitment, condition, and stock.'});
-      const items=readJson('products.json',seed);if(items.some(x=>x.id===item.id))return send(res,409,{error:'That product ID already exists.'});items.unshift(item);writeJson('products.json',items);return send(res,201,item);
+      const result=await saveProduct(item,true);if(result.conflict)return send(res,409,{error:'That product ID already exists.'});return send(res,201,item);
     }
     const match=pathname.match(/^\/api\/admin\/products\/([a-z0-9-]+)$/);
     if(match&&(req.method==='PUT'||req.method==='DELETE')){
-      const items=readJson('products.json',seed),at=items.findIndex(x=>x.id===match[1]);if(at<0)return send(res,404,{error:'Product not found.'});
-      if(req.method==='DELETE'){items.splice(at,1);writeJson('products.json',items);return send(res,200,{ok:true});}
-      const input=await body(req,res);if(!input)return;const item=validateProduct({...input,id:match[1]});if(!item)return send(res,400,{error:'Check the product details and stock.'});items[at]=item;writeJson('products.json',items);return send(res,200,item);
+      if(req.method==='DELETE'){if(!await removeProduct(match[1]))return send(res,404,{error:'Product not found.'});return send(res,200,{ok:true});}
+      const input=await body(req,res);if(!input)return;const item=validateProduct({...input,id:match[1]});if(!item)return send(res,400,{error:'Check the product details and stock.'});const result=await saveProduct(item,false);if(result.missing)return send(res,404,{error:'Product not found.'});return send(res,200,item);
     }
     if(req.method==='DELETE'&&pathname==='/api/admin/inquiries'){
-      const input=await body(req,res);if(!input)return;const ids=new Set(Array.isArray(input.ids)?input.ids.map(String):[]);const rows=readJson('inquiries.json',[]).filter(x=>!ids.has(x.id));writeJson('inquiries.json',rows);return send(res,200,{ok:true});
+      const input=await body(req,res);if(!input)return;await removeInquiries(Array.isArray(input.ids)?input.ids.map(String):[]);return send(res,200,{ok:true});
     }
     return send(res,404,{error:'Admin endpoint not found.'});
   }
@@ -148,8 +250,8 @@ async function route(req,res) {
     if(clean(input.website,200))return send(res,202,{ok:true});
     const name=clean(input.name,100),email=clean(input.email,254),vehicle=clean(input.vehicle,120),message=clean(input.message,2000),productId=clean(input.productId,50);
     if(name.length<2||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||message.length<8)return send(res,400,{error:'Enter your name, a valid email address, and a message of at least 8 characters.'});
-    const products=readJson('products.json',seed),part=products.find(p=>p.id===productId);
-    const inquiries=readJson('inquiries.json',[]);inquiries.unshift({id:crypto.randomUUID(),name,email,vehicle,message,productId:part?.id||'',productName:part?.name||'',createdAt:new Date().toISOString(),status:'New'});writeJson('inquiries.json',inquiries.slice(0,2000));return send(res,201,{ok:true,message:'Your question has been sent to the shop.'});
+    const products=await getProducts(),part=products.find(p=>p.id===productId);
+    await addInquiry({id:crypto.randomUUID(),name,email,vehicle,message,productId:part?.id||'',productName:part?.name||'',createdAt:new Date().toISOString(),status:'New'});return send(res,201,{ok:true,message:'Your question has been sent to the shop.'});
   }
   if(req.method==='POST'&&pathname==='/api/logout'){
     const s=getSession(req);if(!s||!sameOrigin(req)||req.headers['x-csrf-token']!==s.csrf)return send(res,403,{error:'Security token is missing or expired.'});sessions.delete(s.token);return send(res,200,{ok:true},{'Set-Cookie':'maruti_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'+(production?'; Secure':'')});
@@ -164,5 +266,5 @@ async function route(req,res) {
   }
   return send(res,405,{error:'Method not allowed.'});
 }
-const server=http.createServer((req,res)=>{Promise.resolve(route(req,res)).catch(error=>{console.error(error);if(!res.headersSent)send(res,500,{error:'Something went wrong. Please try again.'});else res.destroy();});});
+const server=http.createServer((req,res)=>{Promise.resolve(route(req,res)).catch(error=>{console.error(error);if(!res.headersSent)send(res,error.status||500,{error:error.status===503?error.message:'Something went wrong. Please try again.'});else res.destroy();});});
 server.listen(PORT,'0.0.0.0',()=>console.log(`Maruti Auto Parts listening on port ${PORT}`));
