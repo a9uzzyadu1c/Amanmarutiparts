@@ -10,22 +10,39 @@ function reset(){form.reset();form.elements.id.value='';form.elements.image.valu
 async function enter(s){csrf=s.csrf;login.hidden=true;space.hidden=false;await refresh()}
 api('/api/session').then(s=>{if(s.authenticated)enter(s)}).catch(()=>{});
 login.addEventListener('submit',async e=>{e.preventDefault();const status=document.getElementById('login-status'),button=login.querySelector('button');button.disabled=true;status.textContent='Signing in…';try{await enter(await api('/api/login',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(login)))}))}catch(err){status.textContent=err.message}finally{button.disabled=false}});
+const cropModal=document.getElementById('photo-cropper'),cropCanvas=document.getElementById('crop-canvas'),cropContext=cropCanvas.getContext('2d'),zoomControl=document.getElementById('crop-zoom');
+let cropImage=null,cropObjectUrl='',cropFileName='',cropResolve=null,cropReject=null,cropZoom=1,cropOffsetX=0,cropOffsetY=0,dragPointer=null,lastPointerX=0,lastPointerY=0;
+function cropTransform(){const scale=Math.max(cropCanvas.width/cropImage.naturalWidth,cropCanvas.height/cropImage.naturalHeight)*cropZoom,width=cropImage.naturalWidth*scale,height=cropImage.naturalHeight*scale,limitX=Math.max(0,(width-cropCanvas.width)/2),limitY=Math.max(0,(height-cropCanvas.height)/2);cropOffsetX=Math.max(-limitX,Math.min(limitX,cropOffsetX));cropOffsetY=Math.max(-limitY,Math.min(limitY,cropOffsetY));return{left:(cropCanvas.width-width)/2+cropOffsetX,top:(cropCanvas.height-height)/2+cropOffsetY,width,height}}
+function drawCrop(){if(!cropImage)return;const box=cropTransform();cropContext.clearRect(0,0,cropCanvas.width,cropCanvas.height);cropContext.fillStyle='#fff';cropContext.fillRect(0,0,cropCanvas.width,cropCanvas.height);cropContext.drawImage(cropImage,box.left,box.top,box.width,box.height)}
+function settleCrop(value,error){const resolve=cropResolve,reject=cropReject;cropResolve=null;cropReject=null;cropImage=null;cropModal.hidden=true;document.body.classList.remove('crop-open');if(cropObjectUrl){URL.revokeObjectURL(cropObjectUrl);cropObjectUrl=''}if(error)reject?.(error);else resolve?.(value)}
+function cropPhotoToSquare(file){return new Promise((resolve,reject)=>{cropFileName=file.name;cropObjectUrl=URL.createObjectURL(file);cropResolve=resolve;cropReject=reject;const image=new Image();image.onload=()=>{if(image.naturalWidth*image.naturalHeight>50000000){settleCrop(null,Error('Photo dimensions are too large. Choose a smaller image.'));return}cropImage=image;cropZoom=1;cropOffsetX=0;cropOffsetY=0;zoomControl.value='1';cropModal.hidden=false;document.body.classList.add('crop-open');drawCrop();document.getElementById('use-photo-crop').focus()};image.onerror=()=>settleCrop(null,Error('This photo could not be opened. Try another image.'));image.src=cropObjectUrl})}
+async function exportSquareCrop(){const output=document.createElement('canvas');output.width=800;output.height=800;const context=output.getContext('2d'),box=cropTransform(),factor=output.width/cropCanvas.width;context.fillStyle='#fff';context.fillRect(0,0,output.width,output.height);context.drawImage(cropImage,box.left*factor,box.top*factor,box.width*factor,box.height*factor);for(const quality of [.86,.76,.66,.56]){const blob=await new Promise(resolve=>output.toBlob(resolve,'image/jpeg',quality));if(blob&&blob.size<=2*1024*1024)return new File([blob],cropFileName.replace(/\.[^.]+$/,'')+'-square.jpg',{type:'image/jpeg',lastModified:Date.now()})}throw Error('Could not compress this crop under 2 MB. Choose a smaller photo.')}
+cropCanvas.addEventListener('pointerdown',event=>{if(!cropImage)return;dragPointer=event.pointerId;lastPointerX=event.clientX;lastPointerY=event.clientY;cropCanvas.setPointerCapture(event.pointerId)});
+cropCanvas.addEventListener('pointermove',event=>{if(dragPointer!==event.pointerId)return;const rect=cropCanvas.getBoundingClientRect();cropOffsetX+=(event.clientX-lastPointerX)*(cropCanvas.width/rect.width);cropOffsetY+=(event.clientY-lastPointerY)*(cropCanvas.height/rect.height);lastPointerX=event.clientX;lastPointerY=event.clientY;drawCrop()});
+cropCanvas.addEventListener('pointerup',event=>{if(dragPointer===event.pointerId)dragPointer=null});cropCanvas.addEventListener('pointercancel',()=>{dragPointer=null});
+zoomControl.addEventListener('input',()=>{cropZoom=Number(zoomControl.value);drawCrop()});
+cropModal.querySelectorAll('[data-crop-cancel]').forEach(button=>button.addEventListener('click',()=>settleCrop(null)));
+document.getElementById('use-photo-crop').addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;document.getElementById('crop-status').textContent='Preparing square photo…';try{const cropped=await exportSquareCrop();settleCrop(cropped)}catch(error){document.getElementById('crop-status').textContent=error.message}finally{button.disabled=false}});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!cropModal.hidden)settleCrop(null)});
 document.getElementById('product-photo-input').addEventListener('change',async e=>{
 const files=Array.from(e.target.files||[]),status=document.getElementById('product-status');if(!files.length)return;
 const current=getPhotos();if(current.length+files.length>6){status.textContent='A part can have up to 6 photos. Remove a photo first.';e.target.value='';return}
-for(const file of files){if(!['image/jpeg','image/png','image/webp'].includes(file.type)){status.textContent='Choose JPG, PNG, or WebP photos only.';e.target.value='';return}if(file.size>2*1024*1024){status.textContent='Each photo must be 2 MB or smaller.';e.target.value='';return}}
-const total=current.length+files.length,save=document.getElementById('save-product');save.disabled=true;e.target.disabled=true;
+for(const file of files){if(!['image/jpeg','image/png','image/webp'].includes(file.type)){status.textContent='Choose JPG, PNG, or WebP photos only.';e.target.value='';return}if(file.size>12*1024*1024){status.textContent='Each original photo must be 12 MB or smaller.';e.target.value='';return}}
+const total=files.length,save=document.getElementById('save-product');save.disabled=true;e.target.disabled=true;
 try{
-for(const file of files){
-status.textContent='Uploading '+(current.length+1)+' of '+total+' photos to Cloudinary…';
+for(let index=0;index<files.length;index++){
+const file=files[index];status.textContent='Crop photo '+(index+1)+' of '+total+' to a square…';
+const cropped=await cropPhotoToSquare(file);if(!cropped)continue;
+if(cropped.size>2*1024*1024)throw Error('The cropped photo is still over 2 MB. Choose a smaller image.');
+status.textContent='Uploading cropped photo '+(index+1)+' of '+total+' to Cloudinary…';
 const signed=await api('/api/admin/cloudinary-signature',{method:'POST',body:'{}'}),payload=new FormData();
-payload.append('file',file);payload.append('api_key',signed.apiKey);payload.append('timestamp',String(signed.timestamp));payload.append('signature',signed.signature);payload.append('folder',signed.folder);
+payload.append('file',cropped);payload.append('api_key',signed.apiKey);payload.append('timestamp',String(signed.timestamp));payload.append('signature',signed.signature);payload.append('folder',signed.folder);
 const response=await fetch('https://api.cloudinary.com/v1_1/'+encodeURIComponent(signed.cloudName)+'/image/upload',{method:'POST',body:payload}),result=await response.json();
 if(!response.ok)throw Error(result.error?.message||'Cloudinary upload failed. Check Cloudinary settings.');
 if(!result.secure_url)throw Error('Cloudinary did not return a secure image URL.');
 current.push(result.secure_url);setPhotos(current);
 }
-status.textContent='Photos uploaded to Cloudinary. Save the part to publish them.';
+status.textContent=current.length?'Square photos uploaded to Cloudinary. Save the part to publish them.':'No photos were uploaded.';
 }catch(error){status.textContent=error.message}
 finally{save.disabled=false;e.target.disabled=false;e.target.value=''}
 });

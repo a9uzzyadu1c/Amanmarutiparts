@@ -2,7 +2,7 @@
   const params = new URLSearchParams(location.search);
   const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
   const categories = ['Engine', 'Wheels', 'Lighting', 'Interior', 'Brakes', 'Accessories'];
-  const OWNER_WHATSAPP = '919759295045';
+  const OWNER_WHATSAPP = '919149059908';
   const cartKey = 'maruti-cart-v1';
   let products = [];
   let cart = [];
@@ -46,6 +46,7 @@
   try { const saved = JSON.parse(localStorage.getItem(cartKey) || '[]'); if (Array.isArray(saved)) cart = saved.filter(row => row && typeof row.id === 'string' && Number.isInteger(row.qty) && row.qty > 0); } catch {}
   const cartButton = document.createElement('button');
   cartButton.className = 'cart-toggle floating-cart'; cartButton.type = 'button'; cartButton.setAttribute('aria-label', 'Open shopping cart'); cartButton.setAttribute('aria-expanded','false'); cartButton.innerHTML = '<span aria-hidden="true">🛒</span><span>Cart</span><b data-cart-count>0</b>';
+  if (document.querySelector('.admin-page')) document.body.classList.add('admin-portal');
   document.body.classList.toggle('has-floating-call', Boolean(document.querySelector('.floating-call')));
   document.body.append(cartButton);
   const cartLayer = document.createElement('div');
