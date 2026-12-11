@@ -261,7 +261,9 @@ async function route(req,res) {
     if(!allowed.has(pathname))return send(res,404,{error:'Page not found.'});
     const file=pathname==='/'?'index.html':pathname, target=path.join(ROOT,file);
     if(!fs.existsSync(target))return send(res,404,{error:'File not found.'});
-    res.writeHead(200,{'Content-Type':MIME[path.extname(target)]||'application/octet-stream','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()',...(production?{'Strict-Transport-Security':'max-age=31536000; includeSubDomains'}:{}),'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; img-src 'self' data: https://res.cloudinary.com; connect-src 'self' https://api.cloudinary.com; form-action 'self'; frame-ancestors 'none'",'Cache-Control':path.extname(target)==='.html'?'no-cache':'public, max-age=3600'});
+    const extension=path.extname(target);
+    const cacheControl=['.html','.js','.css'].includes(extension)?'no-cache':'public, max-age=3600';
+    res.writeHead(200,{'Content-Type':MIME[extension]||'application/octet-stream','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()',...(production?{'Strict-Transport-Security':'max-age=31536000; includeSubDomains'}:{}),'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; img-src 'self' data: https://res.cloudinary.com; connect-src 'self' https://api.cloudinary.com; form-action 'self'; frame-ancestors 'none'",'Cache-Control':cacheControl});
     return fs.createReadStream(target).pipe(res);
   }
   return send(res,405,{error:'Method not allowed.'});
