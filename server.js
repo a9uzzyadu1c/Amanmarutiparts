@@ -83,16 +83,18 @@ function body(req, res) {
 const clean = (v,n=180) => typeof v === 'string' ? v.trim().slice(0,n) : '';
 const validCategories = new Set(['Engine','Wheels','Lighting','Interior','Brakes','Accessories']);
 function validateProduct(input) {
-  const image=typeof input.image==='string'?input.image:'';
-  let safeImage='';
-  if(image){
+  const rawImages=Array.isArray(input.images)?input.images:(input.image?[input.image]:[]);
+  if(rawImages.length>6)return null;
+  const images=[];
+  for(const image of rawImages){
+    if(typeof image!=='string')return null;
     try {
       const parsed=new URL(image);
       if(!CLOUDINARY_CLOUD_NAME||parsed.protocol!=='https:'||parsed.hostname!=='res.cloudinary.com'||parsed.username||parsed.password||parsed.search||parsed.hash||!parsed.pathname.startsWith('/'+CLOUDINARY_CLOUD_NAME+'/image/upload/'))return null;
-      safeImage=parsed.href;
+      images.push(parsed.href);
     } catch { return null; }
   }
-  const item={id:clean(input.id,50),name:clean(input.name,100),category:clean(input.category,30),price:Number(input.price),fit:clean(input.fit,180),condition:clean(input.condition,60),stock:Number(input.stock),icon:clean(input.icon,8)||'⚙️',color:/^#[0-9a-f]{6}$/i.test(input.color||'')?input.color:'#eef1e9',image:safeImage,featured:Boolean(input.featured)};
+  const item={id:clean(input.id,50),name:clean(input.name,100),category:clean(input.category,30),price:Number(input.price),fit:clean(input.fit,180),description:clean(input.description,1200),condition:clean(input.condition,60),stock:Number(input.stock),icon:clean(input.icon,8)||'⚙️',color:/^#[0-9a-f]{6}$/i.test(input.color||'')?input.color:'#eef1e9',image:images[0]||'',images,featured:Boolean(input.featured)};
   if (!/^[a-z0-9-]{2,50}$/.test(item.id)||!item.name||!validCategories.has(item.category)||!Number.isInteger(item.price)||item.price<1||item.price>10000000||!item.fit||!item.condition||!Number.isInteger(item.stock)||item.stock<0||item.stock>10000) return null;
   return item;
 }

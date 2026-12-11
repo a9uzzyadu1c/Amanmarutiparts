@@ -19,7 +19,7 @@ Then open `http://localhost:3000`. The app exits on startup if the owner email o
 
 ## Owner tasks
 
-Open **Owner portal** in the footer or visit `/admin.html`. Sign in with the configured owner credentials to add parts and upload JPG, PNG, or WebP photos (up to 2 MB) directly to Cloudinary; update, remove, and feature inventory; adjust stock; and review or archive customer questions. Changes are stored in `data/products.json` and questions in `data/inquiries.json`. Those files are ignored by Git.
+Open **Owner portal** in the footer or visit `/admin.html`. Sign in with the configured owner credentials to add parts and upload up to 6 JPG, PNG, or WebP photos (2 MB each) directly to Cloudinary; add part descriptions; update, remove, and feature inventory; adjust stock; and review or archive customer questions. Changes are stored in `data/products.json` and questions in `data/inquiries.json`. Those files are ignored by Git.
 
 The starter inventory is sample content in INR. Edit or remove it from the owner portal before launch, and check each item's fitment, price, condition, and stock. Customer questions are saved on the server; the owner can reply by email from the portal.
 
@@ -39,3 +39,4 @@ The starter inventory is sample content in INR. Edit or remove it from the owner
 - `styles.css`, `app.js`, `admin.js`: front-end styling and behavior
 - `server.js`: Node server, authentication, API, validation, and storage
 - `data/`: runtime inventory and customer inquiry data
+
