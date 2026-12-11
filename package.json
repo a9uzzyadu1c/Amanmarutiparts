@@ -1,8 +1,10 @@
 {
-  "name": "maruti-auto-parts",
+  "name": "amanmarutiparts",
   "version": "1.0.0",
   "private": true,
-  "description": "Owner-managed automotive parts shop",
-  "scripts": { "start": "node server.js" },
+  "type": "module",
+  "description": "Cloudflare Worker storefront for Maruti Auto Parts",
+  "scripts": { "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "^4.0.0" },
   "engines": { "node": ">=20" }
 }

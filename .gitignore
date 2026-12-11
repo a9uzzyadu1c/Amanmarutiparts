@@ -1,3 +1,4 @@
-data/*.json
-!data/.gitkeep
 .env
+.dev.vars
+node_modules/
+.wrangler/
